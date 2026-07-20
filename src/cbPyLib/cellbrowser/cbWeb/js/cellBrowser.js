@@ -7384,6 +7384,27 @@ var cellbrowser = function() {
         removeFocus();
     }
 
+    function onSampleComboChange(ev) {
+        var val = $("#tpSampleCombo").val();
+        if (val === "_all") {
+            gPolyReqId++;      // cancel any in-flight load
+            gPoly = null;
+            renderer.unhideAll();
+            clearSelectionAndDraw();
+            renderer.zoom100();
+            changeUrl({"zoom":null});
+            renderer.drawDots();
+            updateSelectionButtons();
+            return;
+        }
+        findCellsMatchingQueryList([{"m":"sample", "eq":val}], function(cellIds) {
+            renderer.selectSet(cellIds);
+            updateSelectionButtons();
+            zoomToCells(cellIds);                                  // draws immediately
+            loadSampleBoundaries(val, function() { renderer.drawDots(); }); // redraws with polygons
+        });
+    }
+
     function onGeneComboChange(ev) {
         /* user changed the gene in the combobox */
         var geneId = ev.target.value;
@@ -7653,6 +7674,22 @@ var cellbrowser = function() {
         htmls.push('<input type="submit" value="Apply" style="float: right; margin-right:4px" id="tpSetRadiusAlphaButton"></input><br>');
         htmls.push('<small>You can also change size and transparency with the sliders at the bottom right of the image</small>');
         htmls.push('</form>');
+
+        htmls.push('<input type="submit" value="Apply" style="float: right; margin-right:4px" id="tpSetRadiusAlphaButton"></input><br>');
+        htmls.push('<small>You can also change size and transparency with the sliders at the bottom right of the image</small>');
+        htmls.push('</form>');
+        var sampleInfo = db.findMetaInfo("sample");
+        if (sampleInfo && sampleInfo.valCounts) {
+            htmls.push('<div class="tpLeftSideItem"><label for="tpSampleCombo">Sample</label>');
+            var sampleEntries = [["_all", "All samples"]];
+            for (var i = 0; i < sampleInfo.valCounts.length; i++) {
+                var lbl = (sampleInfo.ui && sampleInfo.ui.shortLabels) ?
+                    sampleInfo.ui.shortLabels[i] : sampleInfo.valCounts[i][0];
+                sampleEntries.push([sampleInfo.valCounts[i][0], lbl]);
+            }
+            buildComboBox(htmls, "tpSampleCombo", sampleEntries, 0, "Select a sample...", "100%");
+            htmls.push('</div>');
+        }
     }
 
     function buildCollectionCombo(htmls, id, width, left, top) {
@@ -10289,6 +10326,11 @@ var cellbrowser = function() {
         activateCombobox("tpLabelCombo", metaBarWidth-10);
         $("#tpLabelCombo").change( onLabelComboChange );
         connectMetaPanel();
+
+        if (getById("tpSampleCombo")) {
+            activateCombobox("tpSampleCombo", metaBarWidth-10);
+            $("#tpSampleCombo").change( onSampleComboChange );
+        };
     }
 
     function makeTooltipCont() {
