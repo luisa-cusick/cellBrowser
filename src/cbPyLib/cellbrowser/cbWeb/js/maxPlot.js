@@ -3204,6 +3204,60 @@ function MaxPlot(div, top, left, width, height, args) {
         }
     };
 
+    this.zoomToDataRange = function(minX, minY, maxX, maxY) {
+        /* zoom to a rectangle given in original data coordinates */
+        if (self.usesWebGL()) {
+            // Replicate scaleCoordsWebGL's data->clip mapping. Coords were scaled
+            // against port.initZoom (== zoomRange at setCoords time), not the
+            // current zoomRange, so use initZoom here.
+            var iz = self.port.initZoom;
+            var spanX = iz.maxX - iz.minX;
+            var spanY = iz.maxY - iz.minY;
+            var margin = self.port.radius;
+            var thsX = 1 - ((2 * margin) / self.canvas.width);
+            var thsY = 1 - ((2 * margin) / self.canvas.height);
+
+            var toGlX = function(x) { return ((x - iz.minX) / (spanX/2) - 1) * thsX; };
+            var toGlY = function(y) { return ((y - iz.minY) / (spanY/2) - 1) * thsY; };
+
+            var p = self.port.projection;
+            // setBounds(left, right, top, bottom); rescale=false = absolute clip space
+            p.setBounds(toGlX(minX), toGlX(maxX), toGlY(maxY), toGlY(minY), false);
+            if (self.childPlot && self.childPlot.port.projection !== p)
+                self.childPlot.port.projection.setBounds(p.left, p.right, p.top, p.bottom, false);
+
+            self.calcRadius();
+            if (self.childPlot)
+                self.childPlot.calcRadius();
+        } else {
+            var zr = self.port.zoomRange;
+            zr.minX = minX; zr.maxX = maxX;
+            zr.minY = minY; zr.maxY = maxY;
+            self.scaleData();
+            if (self.childPlot && self.childPlot.port.zoomRange !== zr) {
+                copyObj(zr, self.childPlot.port.zoomRange);
+                self.childPlot.scaleData();
+            }
+        }
+        self.drawDots();
+    };
+
+    this.getViewRect = function() {
+        /* return the data-space rect currently on screen: {minX,maxX,minY,maxY} */
+        if (self.usesWebGL())
+            return self.port.projection.pxBounds(self.port.initZoom,
+                        self.canvas.width, self.canvas.height);
+        // canvas-2D: mirror scaleData()'s AR-corrected local copy
+        var zr = Object.assign({}, self.port.zoomRange);
+        self.scaleBackground(self.background, self.port.initZoom, zr); // no-op if no background
+        return zr;
+    };
+
+    this.getOverlayCtx = function() {
+        /* a 2D context safe to draw paths onto, on top of the dots */
+        return self.usesWebGL() ? self.labelCtx : self.ctx;
+    };
+
     this.zoomBy = function(zoomFact, xPx, yPx) {
     /* zoom centered around xPx,yPx by a given factor. Returns new zoom range.
      * zoomFact = 1.2 means zoom +20%

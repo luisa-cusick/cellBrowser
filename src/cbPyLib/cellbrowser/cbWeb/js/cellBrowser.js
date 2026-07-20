@@ -13015,6 +13015,47 @@ function onClusterNameHover(clusterName, nameIdx, ev, isLegend, doScroll, intKey
            changeUrl({zoom:zoomRange.minX.toFixed(5)+"_"+zoomRange.maxX.toFixed(5)+"_"+zoomRange.minY.toFixed(5)+"_"+zoomRange.maxY.toFixed(5)});
     }
 
+    function zoomToCells(cellIds, padFrac) {
+        /* set the viewport to the bounding box of cellIds, with padFrac margin */
+        if (!cellIds || cellIds.length === 0)
+            return;
+        if (padFrac === undefined)
+            padFrac = 0.05;
+
+        var coords = renderer.coords.orig; // flat: x0,y0,x1,y1,...
+        var HID = renderer.hiddenCoord;    // sentinel for "no coordinate in this layout"
+        var minX =  Infinity, maxX = -Infinity;
+        var minY =  Infinity, maxY = -Infinity;
+        var found = 0;
+
+        for (var i = 0; i < cellIds.length; i++) {
+            var x = coords[2*cellIds[i]];
+            var y = coords[2*cellIds[i]+1];
+            if (x === HID && y === HID)
+                continue; // cell has no coords in this embedding
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            found++;
+        }
+
+        if (found === 0) {
+            alert("None of the cells for this sample have coordinates in the current layout.");
+            return;
+        }
+
+        // guard against a zero-span box (single cell / collinear points)
+        var spanX = (maxX - minX) || 1;
+        var spanY = (maxY - minY) || 1;
+        var padX  = spanX * padFrac;
+        var padY  = spanY * padFrac;
+
+        renderer.zoomToDataRange(minX-padX, minY-padY, maxX+padX, maxY+padY);
+        pushZoomState({minX:minX-padX, maxX:maxX+padX, minY:minY-padY, maxY:maxY+padY});
+    }
+    
+
     function getZoomRangeFromUrl() {
         /* return a zoomRange object based on current URL */
         var zoomStr = getVar("zoom", null);
