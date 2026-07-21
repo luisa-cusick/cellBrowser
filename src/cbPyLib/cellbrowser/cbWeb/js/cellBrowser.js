@@ -21,7 +21,7 @@ var cellbrowser = function() {
     var db = null; // the cbData object from cbData.js. Loads coords,
                    // annotations and gene expression vectors
 
-    var gVersion = "$VERSION$"; // cellbrowser.py:copyStatic will replace this with the pip version or git release
+    var gVersion = "0.7.12a2.post0.dev1265"; // cellbrowser.py:copyStatic will replace this with the pip version or git release
     var gCurrentCoordName = null; // currently shown coordinates
 
     // Login state for the cbAnnotServer account system (see src/cbAnnotServer/).
@@ -5397,6 +5397,179 @@ var cellbrowser = function() {
         }
     }
 
+    // -- cell boundary polygons, loaded per sample
+    var gPoly = null;        // {verts, start, len} currently being drawn, or null
+    var gPolyCache = {};     // sampleName -> {verts, start, len}
+    var gPolyIdToIdx = null; // cell_id -> cell index, built once
+    var gPolyReqId = 0;      // discards results from superseded requests
+    var gPolyIdCount = 0;
+    function polyGetIdMap(onDone) {
+        /* build (once) a map of cell_id -> cell index, then call onDone(map, nCells) */
+        if (gPolyIdToIdx) {
+            onDone(gPolyIdToIdx, gPolyIdCount);
+            return;
+        }
+
+        var n = renderer.coords.orig.length / 2;   // one (x,y) pair per cell
+        var allIdx = new Array(n);
+        for (var i = 0; i < n; i++)
+            allIdx[i] = i;
+
+        db.loadCellIds(allIdx, function(idList) {
+            var m = {};
+            for (var j = 0; j < idList.length; j++)
+                m[idList[j]] = j;
+            gPolyIdToIdx = m;
+            gPolyIdCount = idList.length;
+            onDone(m, gPolyIdCount);
+        });
+    }
+
+    function polyUrlForSample(sampleName) {
+        return cbUtil.joinPaths([db.name, "boundaries", sanitizeName(sampleName)+".csv"]);
+    }
+
+    function loadSampleBoundaries(sampleName, onDone) {
+        /* fetch and parse the boundary CSV for one sample, then set gPoly */
+        if (gPolyCache[sampleName]) {
+            gPoly = gPolyCache[sampleName];
+            if (onDone) onDone();
+            return;
+        }
+
+        var reqId = ++gPolyReqId;
+
+        polyGetIdMap(function(idToIdx, nCells) {
+            if (reqId !== gPolyReqId) return;   // user moved on
+
+            var n = nCells;
+            var start = new Uint32Array(n);
+            var len   = new Uint16Array(n);
+            var verts = new Float32Array(1 << 18);
+            var nVerts = 0;
+
+            var curId = null, curIdx = -1, curStart = 0, curLen = 0;
+
+            function push(x, y) {
+                if (nVerts*2 + 2 > verts.length) {
+                    var bigger = new Float32Array(verts.length * 2);
+                    bigger.set(verts);
+                    verts = bigger;
+                }
+                verts[nVerts*2]   = x;
+                verts[nVerts*2+1] = y;
+                nVerts++;
+            }
+
+            function closeRun() {
+                if (curIdx >= 0 && curLen > 0) {
+                    start[curIdx] = curStart;
+                    len[curIdx]   = Math.min(curLen, 65535);
+                }
+            }
+
+            var url = polyUrlForSample(sampleName);
+
+            Papa.parse(url, {
+                download: true,
+                header: true,
+                skipEmptyLines: true,
+                chunk: function(results, parser) {
+                    if (reqId !== gPolyReqId) { parser.abort(); return; }
+                    var rows = results.data;
+                    for (var r = 0; r < rows.length; r++) {
+                        var row = rows[r];
+                        var id = row.cell_id;
+                        if (id !== curId) {
+                            closeRun();
+                            curId = id;
+                            curIdx = (id in idToIdx) ? idToIdx[id] : -1;
+                            curStart = nVerts;
+                            curLen = 0;
+                        }
+                        if (curIdx < 0) continue;   // cell not in the matrix
+                        push(parseFloat(row.vertex_x), parseFloat(row.vertex_y));
+                        curLen++;
+                    }
+                },
+                complete: function() {
+                    if (reqId !== gPolyReqId) return;
+                    closeRun();
+                    var poly = {verts: verts.subarray(0, nVerts*2), start: start, len: len};
+                    gPolyCache[sampleName] = poly;
+                    gPoly = poly;
+                    if (onDone) onDone();
+                },
+                error: function(err) {
+                    if (reqId !== gPolyReqId) return;
+                    console.warn("bnd: load failed for " + sampleName + ":", err);
+                    gPoly = null;
+                    if (onDone) onDone();
+                }
+            });
+        });
+    }
+
+    var gPolyMinZoom = 0;    // only draw boundaries above this zoom factor
+    var gPolyMaxCells = 8000; // don't try to stroke more than this
+    window.gPolyDebug = function() { return gPoly; };
+    window.dbDebug = function() { return db } ;
+    function drawCellBoundaries(rend) {
+        if (!gPoly || !rend.coords || !rend.coords.orig) {
+            return;
+        }
+        if (rend.port.zoomFact < gPolyMinZoom) {
+            return;
+        }
+        var vr = rend.getViewRect();
+        var ctx = rend.getOverlayCtx();
+        var b = rend.port.radius;
+        var w = rend.canvas.width  - 2*b;
+        var h = rend.canvas.height - 2*b;
+        var xMult = w / (vr.maxX - vr.minX);
+        var yMult = h / (vr.maxY - vr.minY);
+
+        var coords = rend.coords.orig;
+        var HID = rend.hiddenCoord;
+        var pal = rend.col.pal, colArr = rend.col.arr;
+        var sel = rend.selCells;
+        var verts = gPoly.verts, start = gPoly.start, len = gPoly.len;
+
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.9;
+
+        var drawn = 0;
+        for (var i = 0; i < coords.length/2 && drawn < gPolyMaxCells; i++) {
+            var nv = len[i];
+            if (nv === 0) continue;
+
+            // cull on the centroid we already have
+            var cx = coords[2*i], cy = coords[2*i+1];
+            if (cx === HID && cy === HID) continue;
+            if (cx < vr.minX || cx > vr.maxX || cy < vr.minY || cy > vr.maxY) continue;
+
+            var s = start[i];
+            ctx.beginPath();
+            for (var v = 0; v < nv; v++) {
+                var px = (verts[(s+v)*2]   - vr.minX) * xMult + b;
+                var py = h - (verts[(s+v)*2+1] - vr.minY) * yMult + b;
+                if (v === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+
+            var col = "#" + (pal && colArr ? pal[colArr[i]] : "888888");
+            ctx.fillStyle = col;
+            ctx.globalAlpha = 0.35;
+            ctx.fill();
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = sel.has(i) ? (rend.isLight() ? "black" : "white") : col;
+            ctx.stroke();
+            drawn++;
+        }
+        ctx.restore();
+    }
+
     function onTransClick(ev) {
     /* user has clicked transparency menu entry */
         var transText = ev.target.innerText;
@@ -5724,6 +5897,7 @@ var cellbrowser = function() {
         /* re-copy the labels into the legend rows */
         // rows have attributes like these: defColor, currColor, label, count, valueIndex, uniqueKey
         var shortLabels = db.findMetaInfo(fieldName).ui.shortLabels;
+        var ids = db.loadCellIds()
         var rows = gLegend.rows;
         for (var i = 0; i < rows.length; i++) {
             var row = rows[i];
@@ -7551,6 +7725,7 @@ var cellbrowser = function() {
             renderer.onSelChange = onSelChange;
             renderer.onRadiusAlphaChange = onRadiusAlphaChange;
             renderer.onSliderChange = onSliderChange;
+            renderer.onAfterDraw = drawCellBoundaries;
 
             renderer.canvas.addEventListener("mouseleave", hideTooltip);
         }
@@ -7638,6 +7813,19 @@ var cellbrowser = function() {
         loadDataset(datasetName, true, md5);
     }
 
+    var gSampleField = null; 
+    function findSampleMetaInfo() {
+        /* return the metaInfo for the first meta field that looks like a sample ID */
+        var wanted = {"sample":1, "sampleid":1};
+        var fields = db.getMetaFields();
+        for (var i = 0; i < fields.length; i++) {
+            var key = fields[i].name.toLowerCase().replace(/[ _-]/g, "");
+            if (key in wanted)
+                return fields[i];
+        }
+        return null;
+    }
+
     function buildLayoutCombo(coordLabel, htmls, files, id, left, top) {
         /* files is a list of elements with a shortLabel attribute. Build combobox for them. */
         if (!files || files.length === 0) return;
@@ -7678,7 +7866,9 @@ var cellbrowser = function() {
         htmls.push('<input type="submit" value="Apply" style="float: right; margin-right:4px" id="tpSetRadiusAlphaButton"></input><br>');
         htmls.push('<small>You can also change size and transparency with the sliders at the bottom right of the image</small>');
         htmls.push('</form>');
-        var sampleInfo = db.findMetaInfo("sample");
+
+        var sampleInfo = findSampleMetaInfo();
+        gSampleField = sampleInfo ? sampleInfo.name : null;
         if (sampleInfo && sampleInfo.valCounts) {
             htmls.push('<div class="tpLeftSideItem"><label for="tpSampleCombo">Sample</label>');
             var sampleEntries = [["_all", "All samples"]];

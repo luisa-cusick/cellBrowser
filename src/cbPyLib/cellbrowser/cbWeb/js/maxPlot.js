@@ -2938,7 +2938,7 @@ function MaxPlot(div, top, left, width, height, args) {
         return;
     }
 
-    this.drawDots = function(doSvg) {
+    this.drawDotsInner = function(doSvg) {
         /* draw coordinates to canvas with current colors */
         if(DEBUG) console.time("draw");
 
@@ -2997,6 +2997,7 @@ function MaxPlot(div, top, left, width, height, args) {
                     break;
                 case 2:
                     count = drawCirclesWebGL    (self.ctx, coords, colArr, pal, radius, alpha, self.selCells, self.fatIdx, self.port.projection);
+                    break;
                 default:
                     break;
             }
@@ -3025,6 +3026,12 @@ function MaxPlot(div, top, left, width, height, args) {
 
         if (self.childPlot)
             self.childPlot.drawDots();
+    };
+
+    this.drawDots = function(doSvg) {
+        self.drawDotsInner(doSvg);
+        if (doSvg === undefined && self.onAfterDraw)
+            self.onAfterDraw(self);
     };
 
     this.getSvgText = function() {
