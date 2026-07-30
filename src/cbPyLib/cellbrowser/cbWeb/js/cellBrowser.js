@@ -695,6 +695,7 @@ var cellbrowser = function() {
         "hca_dcp" : "Human Cell Atlas Data Portal",
         "cirm_dataset" : "California Institute of Regenerative Medicine Dataset",
         "zenodo" : "Zenodo",
+        "psypheno" : "SSPsyGene",
     };
 
     let descUrls = {
@@ -714,6 +715,7 @@ var cellbrowser = function() {
         "arrayexpress" : "https://www.ebi.ac.uk/arrayexpress/experiments/",
         "hca_dcp" : "https://data.humancellatlas.org/explore/projects/",
         "zenodo" : "https://doi.org/",
+        "psypheno" : "https://psypheno.gi.ucsc.edu/full-datasets?select=",
     }
 
     function htmlAddLink(htmls, desc, key, linkLabel) {
@@ -1092,6 +1094,7 @@ var cellbrowser = function() {
         htmlAddLink(htmls, desc, "ena_project");
         htmlAddLink(htmls, desc, "hca_dcp");
         htmlAddLink(htmls, desc, "zenodo");
+        htmlAddLink(htmls, desc, "psypheno");
 
         if (desc.urls) {
             for (let key in desc.urls)
@@ -1320,15 +1323,16 @@ var cellbrowser = function() {
                          'diseases', 'lab', 'submitter', 'authors', 'institution',
                          'geo_series', 'arrayexpress', 'sra_study', 'bioproject',
                          'ega_study', 'ega_dataset', 'hca_dcp', 'zenodo', 'dbgap',
-                         'pmid', 'pmcid', 'doi', 'tags'],
+                         'pmid', 'pmcid', 'doi', 'psypheno', 'tags'],
                 storeFields: ['name', 'shortLabel', 'md5', 'parent', 'title', 'authors', 'institution', 'lab', 'submitter', 'paper',
                              'geo_series', 'pmid', 'pmcid', 'doi',
                              'arrayexpress', 'sra_study', 'bioproject', 'ega_study', 'ega_dataset', 'hca_dcp', 'zenodo', 'dbgap',
-                             'snippet'],
+                             'psypheno', 'snippet'],
                 searchOptions: {
                     boost: { title: 3, shortLabel: 3,
                              geo_series: 2, arrayexpress: 2, sra_study: 2, bioproject: 2,
                              ega_study: 2, ega_dataset: 2, hca_dcp: 2, zenodo: 2, dbgap: 2,
+                             psypheno: 2,
                              pmid: 2, pmcid: 2, doi: 2 },
                     fuzzy:  0.2,
                     prefix: true,
@@ -1405,6 +1409,7 @@ var cellbrowser = function() {
             ['hca_dcp',      'HCA'],
             ['zenodo',       'Zenodo'],
             ['dbgap',        'dbGaP'],
+            ['psypheno',     'SSPsyGene'],
         ];
         for (var i = 0; i < accessions.length; i++) {
             var field = accessions[i][0], label = accessions[i][1];
@@ -1994,6 +1999,7 @@ var cellbrowser = function() {
         renderer.unhideAll();
         renderer.drawDots();
         $("#tpShowAll").hide();
+        if (!renderer.hasSelected()) $("#tpSelBar").hide();
         updateCellCount();
     }
 
@@ -2009,8 +2015,10 @@ var cellbrowser = function() {
             parts.push(prettyNumber(visCount) + " of " + prettyNumber(totalCount) + " " + gSampleDesc + "s shown");
         else
             parts.push(prettyNumber(totalCount) + " " + gSampleDesc + "s");
-        if (selCount > 0)
-            parts.push(prettyNumber(selCount) + " selected");
+        if (selCount > 0) {
+            var pct = totalCount > 0 ? Math.round(selCount / totalCount * 100) : 0;
+            parts.push(prettyNumber(selCount) + " selected (" + pct + "%)");
+        }
         el.textContent = parts.join(" | ");
     }
 
@@ -2027,24 +2035,34 @@ var cellbrowser = function() {
 
         if (renderer.hasSelected()) {
             $(".tpSelectButton").show();
+            $("#tpSelBar").show();
         } else {
             $(".tpSelectButton").hide();
+            if (hiddenCount === 0) $("#tpSelBar").hide();
         }
         updateCellCount();
     }
 
     function buildSelectActions() {
-        /* add buttons for hide selected / unselected to ribbon bar */
+        /* add floating selection-action bar above canvas with hide/show buttons */
         if (getById("tpHideSel")!==null)
             return;
 
-        let htmls = [];
-        htmls.push('<button style="display:none; margin-top:3px; margin-left:3px; height:24px; border-radius:3px; padding-top:3px" title="Hide selected cells" id="tpHideSel" type="button" class="gradientBackground ui-button ui-widget ui-corner-all tpSelectButton" data-placement="bottom">Hide selected</button>');
-        htmls.push('<button style="display:none; margin-top:3px; margin-left:3px; height:24px; border-radius:3px; padding-top:3px" title="Hide all unselected cells" id="tpOnlySel" type="button" class="gradientBackground ui-button ui-widget ui-corner-all tpSelectButton" data-placement="bottom">Only show selected</button>');
-        htmls.push('<button style="display:none; margin-top:3px; margin-left:3px; height:24px; border-radius:3px; padding-top:3px" title="Show all cells that were hidden before" id="tpShowAll" type="button" class="gradientBackground ui-button ui-widget ui-corner-all" data-placement="bottom">Show all</button>');
-        htmls.push('<span id="tpSelSpacer" style="display:none; margin-right:6px"></span>');
-        //htmls.push('');
-        getById('tpToolBar').insertAdjacentHTML('afterbegin', htmls.join(""));
+        const bar = document.createElement('div');
+        bar.id = 'tpSelBar';
+        bar.style.display = 'none';
+        bar.innerHTML =
+            '<button title="Hide selected cells" id="tpHideSel" type="button" class="gradientBackground ui-button ui-widget ui-corner-all tpSelectButton" data-placement="bottom">Hide selected</button>' +
+            '<button title="Hide all unselected cells" id="tpOnlySel" type="button" class="gradientBackground ui-button ui-widget ui-corner-all tpSelectButton" data-placement="bottom">Only show selected</button>' +
+            '<button title="Show all cells that were hidden before" id="tpShowAll" type="button" class="gradientBackground ui-button ui-widget ui-corner-all" data-placement="bottom">Show all</button>';
+        document.body.appendChild(bar);
+        // Position bar centered over the canvas, just below the toolbar
+        const toolBarRect = getById('tpToolBar').getBoundingClientRect();
+        const canvLeft = metaBarWidth + metaBarMargin;
+        const canvRight = window.innerWidth - legendBarWidth;
+        bar.style.top = (toolBarRect.bottom + 6) + 'px';
+        bar.style.left = Math.round((canvLeft + canvRight) / 2) + 'px';
+        bar.style.transform = 'translateX(-50%)';
         getById('tpHideSel').addEventListener('click', onHideSelClick);
         getById('tpOnlySel').addEventListener('click', onOnlySelClick);
         getById('tpShowAll').addEventListener('click', onShowAllClick);
@@ -3238,16 +3256,19 @@ var cellbrowser = function() {
         htmls.push(' &nbsp;<button id="tpAnnotExportBtn">Export to file</button>');
         htmls.push('</div>');
 
-        // sharing via the account system
-        htmls.push('<div style="margin-bottom:6px">');
-        htmls.push('<button id="tpAnnotShareBtn">Share these annotations</button>');
-        htmls.push('<span id="tpAnnotShareHint" style="color:#888;margin-left:8px"></span>');
-        htmls.push('</div>');
-        htmls.push('<div id="tpAnnotShareResult" style="margin-bottom:12px"></div>');
-        htmls.push('<div style="margin-bottom:12px">');
-        htmls.push('<input type="text" id="tpAnnotLoadToken" placeholder="Paste a share link or token" style="width:55%">');
-        htmls.push(' <button id="tpAnnotLoadBtn">Load shared</button>');
-        htmls.push('</div>');
+        // sharing via the account system — only when the login feature is on
+        // (cb.conf showLogin). Otherwise just the file import/export above.
+        if (cbLoginEnabled()) {
+            htmls.push('<div style="margin-bottom:6px">');
+            htmls.push('<button id="tpAnnotShareBtn">Share these annotations</button>');
+            htmls.push('<span id="tpAnnotShareHint" style="color:#888;margin-left:8px"></span>');
+            htmls.push('</div>');
+            htmls.push('<div id="tpAnnotShareResult" style="margin-bottom:12px"></div>');
+            htmls.push('<div style="margin-bottom:12px">');
+            htmls.push('<input type="text" id="tpAnnotLoadToken" placeholder="Paste a share link or token" style="width:55%">');
+            htmls.push(' <button id="tpAnnotLoadBtn">Load shared</button>');
+            htmls.push('</div>');
+        }
 
         htmls.push('<div id="tpAnnotMgrTable"></div>');
 
@@ -3263,29 +3284,33 @@ var cellbrowser = function() {
         showDialogBox(htmls, "Custom Annotations", {height: 420, width: 560, buttons: buttons});
         buildAnnotMgrTable();
 
-        // share button is only meaningful when signed in
-        if (isLoggedIn()) {
-            $('#tpAnnotShareBtn').click(onShareAnnotationsClick);
-        } else {
-            $('#tpAnnotShareBtn').prop('disabled', true);
-            $('#tpAnnotShareHint').text("Sign in to create a shareable link.");
-        }
-        $('#tpAnnotLoadBtn').click(function() {
-            var raw = $('#tpAnnotLoadToken').val().trim();
-            if (!raw) return;
-            // accept a full share URL, a .../shared/<token> path, or a bare token
-            var token = raw;
-            var m = raw.match(/[?&]annotShare=([^&\s]+)/);
-            if (m) token = decodeURIComponent(m[1]);
-            else if (raw.indexOf("/") !== -1) { var parts = raw.split("/"); token = parts[parts.length - 1]; }
-            loadSharedAnnotations(token, function(err) {
-                if (err) { alert(err); return; }
-                buildAnnotMgrTable();
-                var first = getCustomFields()[0];
-                if (first) colorByMetaField(first.name);
-                alert("Loaded shared annotations.");
+        // sharing controls exist only when the login feature is on (see the
+        // matching cbLoginEnabled() guard where they are rendered above).
+        if (cbLoginEnabled()) {
+            // share button is only meaningful when signed in
+            if (isLoggedIn()) {
+                $('#tpAnnotShareBtn').click(onShareAnnotationsClick);
+            } else {
+                $('#tpAnnotShareBtn').prop('disabled', true);
+                $('#tpAnnotShareHint').text("Sign in to create a shareable link.");
+            }
+            $('#tpAnnotLoadBtn').click(function() {
+                var raw = $('#tpAnnotLoadToken').val().trim();
+                if (!raw) return;
+                // accept a full share URL, a .../shared/<token> path, or a bare token
+                var token = raw;
+                var m = raw.match(/[?&]annotShare=([^&\s]+)/);
+                if (m) token = decodeURIComponent(m[1]);
+                else if (raw.indexOf("/") !== -1) { var parts = raw.split("/"); token = parts[parts.length - 1]; }
+                loadSharedAnnotations(token, function(err) {
+                    if (err) { alert(err); return; }
+                    buildAnnotMgrTable();
+                    var first = getCustomFields()[0];
+                    if (first) colorByMetaField(first.name);
+                    alert("Loaded shared annotations.");
+                });
             });
-        });
+        }
 
         $('#tpAnnotExportBtn').click(onExportAnnotationsClick);
         $('#tpAnnotImportBtn').click(function() { $('#tpAnnotImportFile').click(); });
@@ -3382,6 +3407,20 @@ var cellbrowser = function() {
             });
     }
 
+    function cbLoginEnabled() {
+        /* Is the login / account system turned on for this site? It is gated
+         * behind the "showLogin" flag in cb.conf (see loadClientConf), the Cell
+         * Browser analog of the feature flags in the Genome Browser's hg.conf.
+         * The flag defaults to OFF, so the feature stays hidden everywhere
+         * unless a site's cb.conf opts in with e.g. "showLogin=on". This keeps
+         * the still-in-progress login from leaking onto installs (like the main
+         * cells.ucsc.edu site) that have not turned it on. */
+        if (gClientConf === null)
+            return false;   // config not loaded yet: treat as off
+        var v = (gClientConf["showLogin"] || "").trim().toLowerCase();
+        return (v === "on" || v === "true" || v === "1" || v === "yes");
+    }
+
     function cbApiUrl(path) {
         /* build a full URL to an auth/annotation API endpoint */
         var base = (window.cbAnnotApiBase || "");
@@ -3415,6 +3454,7 @@ var cellbrowser = function() {
 
     function checkLoginState(onDone) {
         /* ask the server who we are (once), then update the account menu */
+        if (!cbLoginEnabled()) { gCbUser = false; if (onDone) onDone(false); return; }
         if (gCbUser !== null) { if (onDone) onDone(gCbUser); return; }
         $.ajax({
             url: cbApiUrl("/api/auth/me"),
@@ -4020,16 +4060,20 @@ var cellbrowser = function() {
 
        htmls.push('</ul>'); // navbar-nav
 
-       // account menu, right-aligned. Contents are filled in by refreshAuthUi()
-       // once the login state is known; default shows "Sign in".
-       htmls.push('<ul class="nav navbar-nav navbar-right">');
-       htmls.push('<li id="tpAccountMenu" class="dropdown">');
-       htmls.push('<a href="#" class="dropdown-toggle" data-toggle="dropdown" data-submenu role="button" aria-haspopup="true" aria-expanded="false"><span id="tpAccountLabel">Sign in</span></a>');
-       htmls.push('<ul class="dropdown-menu" id="tpAccountDropdown">');
-       htmls.push('<li><a href="#" id="tpSignInLink">Sign in / Create account&hellip;</a></li>');
-       htmls.push('</ul>'); // account dropdown-menu
-       htmls.push('</li>'); // account dropdown container
-       htmls.push('</ul>'); // navbar-right
+       // account menu, right-aligned. Only shown when the login feature is
+       // enabled in cb.conf (showLogin); otherwise the account system is hidden
+       // entirely. Contents are filled in by refreshAuthUi() once the login
+       // state is known; default shows "Sign in".
+       if (cbLoginEnabled()) {
+           htmls.push('<ul class="nav navbar-nav navbar-right">');
+           htmls.push('<li id="tpAccountMenu" class="dropdown">');
+           htmls.push('<a href="#" class="dropdown-toggle" data-toggle="dropdown" data-submenu role="button" aria-haspopup="true" aria-expanded="false"><span id="tpAccountLabel">Sign in</span></a>');
+           htmls.push('<ul class="dropdown-menu" id="tpAccountDropdown">');
+           htmls.push('<li><a href="#" id="tpSignInLink">Sign in / Create account&hellip;</a></li>');
+           htmls.push('</ul>'); // account dropdown-menu
+           htmls.push('</li>'); // account dropdown container
+           htmls.push('</ul>'); // navbar-right
+       }
 
        htmls.push('</div>'); // container
        htmls.push('</nav>'); // navbar
@@ -4067,10 +4111,13 @@ var cellbrowser = function() {
 
 
        // account menu. The dropdown items are rebuilt by refreshAuthUi(), so
-       // these are delegated handlers rather than direct binds.
-       $('#tpAccountMenu').on('click', '#tpSignInLink', function(ev) { ev.preventDefault(); showLoginDialog("signin"); });
-       $('#tpAccountMenu').on('click', '#tpSignOutLink', function(ev) { ev.preventDefault(); cbSignOut(); });
-       refreshAuthUi();  // reflect whatever we already know; checkLoginState() refines it
+       // these are delegated handlers rather than direct binds. Only wired up
+       // when the login feature is enabled (the menu is not in the DOM otherwise).
+       if (cbLoginEnabled()) {
+           $('#tpAccountMenu').on('click', '#tpSignInLink', function(ev) { ev.preventDefault(); showLoginDialog("signin"); });
+           $('#tpAccountMenu').on('click', '#tpSignOutLink', function(ev) { ev.preventDefault(); cbSignOut(); });
+           refreshAuthUi();  // reflect whatever we already know; checkLoginState() refines it
+       }
 
        $('#tpRenameClusters').click( onRenameClustersClick );
        $('#tpCustomAnnotsMgr').click( onCustomAnnotationsManagerClick );
@@ -4354,6 +4401,26 @@ var cellbrowser = function() {
             exprMin = Math.min(exprMin, exprVal);
 
         }
+        return [metaValToExprArr, exprMin, exprMax];
+    }
+
+    function splitExprByMetaMasked(metaArr, metaCountSize, exprArr, cellMask) {
+        /* like splitExprByMeta but skips cells where cellMask[i] === 0 */
+        var metaValToExprArr = [];
+        for (var i=0; i < metaCountSize; i++) {
+            metaValToExprArr.push([]);
+        }
+        let exprMax = -Infinity;
+        let exprMin = Infinity;
+        for (var i=0; i < exprArr.length; i++) {
+            if (cellMask[i] === 0) continue;
+            var exprVal = exprArr[i];
+            var metaVal = metaArr[i];
+            metaValToExprArr[metaVal].push(exprVal);
+            if (exprVal > exprMax) exprMax = exprVal;
+            if (exprVal < exprMin) exprMin = exprVal;
+        }
+        if (exprMax === -Infinity) { exprMax = 0; exprMin = 0; }
         return [metaValToExprArr, exprMin, exprMax];
     }
 
@@ -4933,6 +5000,7 @@ var cellbrowser = function() {
     function gotCoords(coords, info, clusterInfo, newRadius, rend) {
         /* called when the coordinates have been loaded */
         rend = rend || renderer;
+        rend._suppressDraw = false;  // allow drawing now that real coords have arrived
         if (coords.length===0)
             alert("cellBrowser.js/gotCoords: coords.bin seems to be empty");
         var opts = {};
@@ -5279,6 +5347,8 @@ var cellbrowser = function() {
                    //buildWatermark();
                    //buildWatermark();
                    activateSplit();
+                   renderer.childPlot._suppressDraw = true; // suppress until UMAP coords arrive
+                   renderer.childPlot.clear();
                    configureRenderer(splitOpts, renderer.childPlot);
                    $("#splitJoinDiv").show();
                    $("#splitJoinBox").prop("checked", true);
@@ -5357,7 +5427,14 @@ var cellbrowser = function() {
        buildSelectActions();
 
        db.loadCoords(coordIdx, gotFirstCoords, gotSpatial, onProgress);
-       
+
+       // Prefetch split coords in parallel so the child panel appears without lag
+       if (db.conf.split && db.conf.split.coords) {
+           let splitCoordIdx = db.findCoordIdx(db.conf.split.coords);
+           if (splitCoordIdx !== undefined && splitCoordIdx !== coordIdx)
+               db.loadCoords(splitCoordIdx, function(){}, function(){}, null);
+       }
+
        if ("traces" in db.conf.fileVersions)
            db.loadTraces(gotTraces);
 
@@ -7678,6 +7755,7 @@ var cellbrowser = function() {
         // from a collection config that lacks a meaningful sampleCount.
         if (renderer === null) {
             var canvLeft = metaBarWidth + metaBarMargin;
+            toolBarHeight = $('#tpToolBar').outerHeight(true) || toolBarHeight;
             var canvTop  = menuBarHeight + toolBarHeight;
             var canvWidth = window.innerWidth - canvLeft - legendBarWidth;
             var canvHeight = window.innerHeight - menuBarHeight - toolBarHeight;
@@ -7695,9 +7773,9 @@ var cellbrowser = function() {
             activateTooltip(".mpButton");
             renderer.activateSliders();
 
-            var cellCountDiv = document.createElement('div');
+            var cellCountDiv = document.createElement('span');
             cellCountDiv.id = "tpCellCount";
-            document.body.appendChild(cellCountDiv);
+            renderer.statusLine.appendChild(cellCountDiv);
 
             self.tooltipDiv = makeTooltipCont();
             document.body.appendChild(self.tooltipDiv);
@@ -7734,12 +7812,16 @@ var cellbrowser = function() {
 
         loadCustomFieldsFromStorage();
 
-        // annotation sync: a share link wins; otherwise pull the user's own copy
-        var annotShareToken = getVar("annotShare");
-        if (annotShareToken)
-            loadSharedAnnotations(annotShareToken, function(err) { if (err) alert(err); });
-        else
-            syncCustomFieldsFromServer();
+        // annotation sync (account system) — only when login is enabled in
+        // cb.conf. A share link in the URL wins; otherwise pull the user's own
+        // copy. syncCustomFieldsFromServer() is itself a no-op when logged out.
+        if (cbLoginEnabled()) {
+            var annotShareToken = getVar("annotShare");
+            if (annotShareToken)
+                loadSharedAnnotations(annotShareToken, function(err) { if (err) alert(err); });
+            else
+                syncCustomFieldsFromServer();
+        }
 
         cartLoad(db);
         if (getVar("exprGene")) {
@@ -7982,11 +8064,36 @@ var cellbrowser = function() {
 
 
     function activateCombobox(id, widthPx) {
-        $('#'+id).chosen({
-            inherit_select_classes : true,
-            disable_search_threshold: 10,
-            width : widthPx
-        });
+        var opts = {inherit_select_classes: true, disable_search_threshold: 10};
+        if (widthPx != null) opts.width = widthPx;
+        $('#'+id).chosen(opts);
+    }
+
+    function measureLongestOptionPx(id) {
+        /* Measure the pixel width needed to show the longest option text without wrapping. */
+        var sel = document.getElementById(id);
+        if (!sel) return 120;
+        var probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden;font-size:14px;white-space:nowrap;padding:0 32px 0 8px';
+        document.body.appendChild(probe);
+        var maxW = 120;
+        for (var i = 0; i < sel.options.length; i++) {
+            probe.textContent = sel.options[i].text;
+            if (probe.offsetWidth > maxW) maxW = probe.offsetWidth;
+        }
+        document.body.removeChild(probe);
+        return maxW;
+    }
+
+    function activateComboboxFixedWidth(id) {
+        /* Activate chosen and permanently lock container to the longest option width.
+           Uses a !important CSS rule so no subsequent chosen:updated or flex reflow can override it. */
+        var w = measureLongestOptionPx(id);
+        activateCombobox(id, w);
+        var rule = '#' + id + '_chosen { width: ' + w + 'px !important; min-width: ' + w + 'px !important; }';
+        var styleEl = document.createElement('style');
+        styleEl.textContent = rule;
+        document.head.appendChild(styleEl);
     }
 
     function updateCollectionCombo(id, collData) {
@@ -8669,7 +8776,40 @@ var cellbrowser = function() {
         buildGeneExprPlotsAddGenes([geneId], null);
     }
 
-    function promiseGeneSplitByMeta(locusStr, onProgress, metaArr, metaCount) {
+    function updatePerturbCount(selectedIdx, valCounts, totalCells) {
+        /* Update the cell count label next to the perturbation filter dropdown. */
+        var el = document.getElementById("tpExprPerturbCount");
+        if (!el) return;
+        if (selectedIdx === null || selectedIdx === undefined) {
+            el.textContent = totalCells.toLocaleString() + " cells total";
+        } else {
+            var n = valCounts[selectedIdx][1];
+            var pct = (n / totalCells * 100).toFixed(2);
+            el.textContent = n.toLocaleString() + " / " + totalCells.toLocaleString() + " cells (" + pct + "%)";
+        }
+    }
+
+    function onExprPerturbFilterChange() {
+        /* dot plot viewer: user changed the perturbation filter dropdown */
+        var perturbCombo = document.getElementById("tpExprPerturbCombo");
+        if (perturbCombo && db.conf.perturbationField) {
+            var val = perturbCombo.value;
+            var pfi = db.findMetaInfo(db.conf.perturbationField);
+            var pvc = pfi ? (pfi.valCounts || []) : [];
+            if (!val || val === "tpPerturb_none") {
+                updatePerturbCount(null, pvc, db.conf.sampleCount);
+            } else {
+                var idx = parseInt(val.split("_")[1]);
+                updatePerturbCount(idx, pvc, db.conf.sampleCount);
+            }
+        }
+        var geneIds = db.exprData ? db.exprData.geneIds.slice() : [];
+        db.exprData = null; // force full reload so mask is rebuilt for all genes
+        if (geneIds.length > 0)
+            buildGeneExprPlotsAddGenes(geneIds, null);
+    }
+
+    function promiseGeneSplitByMeta(locusStr, onProgress, metaArr, metaCount, cellMask) {
         /* A promise for loading the gene data and calculation average expression per meta data value.
            Resolves with a geneData object with gene-related attributes, exprMin, exprMax and dotRows.  */
         /* geneData.dotRows is an array of [cellCount, zeroPerc, avg] */
@@ -8678,7 +8818,8 @@ var cellbrowser = function() {
             function gotGeneData(exprArr, decArr, locusStr, geneDesc, binInfo) {
                 /* called when the expression vector has been loaded and binning is done */
                 debug("Promise - Received expression vector, for "+locusStr+", desc: "+geneDesc);
-                let res = splitExprByMeta(metaArr, metaCount, exprArr);
+                let res = cellMask ? splitExprByMetaMasked(metaArr, metaCount, exprArr, cellMask)
+                                   : splitExprByMeta(metaArr, metaCount, exprArr);
 
                 let metaToExpr = res[0];
                 let exprMin = res[1];
@@ -9397,7 +9538,7 @@ var cellbrowser = function() {
         return { fieldNames: fieldNames, annotBins: annotBins, annotLabels: annotLabels, palettes: palettes };
     }
 
-    function exprDataLoadGenes(geneIds, exprData, onDone) {
+    function exprDataLoadGenes(geneIds, exprData, onDone, cellMask) {
         /* add a list of geneIds to the current exprData object and call onDone when done.*/
         let promises = [];
         let metaArr = exprData.metaData.arr;
@@ -9406,7 +9547,7 @@ var cellbrowser = function() {
         for (let geneId of geneIds) {
             geneId = geneId.split("|")[0]; // internal genes sometimes can be in format ENSG-ID|geneSymbol
             if (exprData.geneIds.indexOf(geneId)===-1)
-                promises.push( promiseGeneSplitByMeta(geneId, geneExprOnProgress, metaArr, metaCount));
+                promises.push( promiseGeneSplitByMeta(geneId, geneExprOnProgress, metaArr, metaCount, cellMask));
             else
                 alert("This gene is already on the plot");
         }
@@ -9521,9 +9662,10 @@ var cellbrowser = function() {
         return { fieldNames: fieldNames, metaBins: metaBins, metaLabels: metaLabels, palettes: palettes };
     }
 
-    function loadGroupedExprData(exprData, geneIds, metaName, subsplitName, onGenesDone) {
+    function loadGroupedExprData(exprData, geneIds, metaName, subsplitName, onGenesDone, perturbFilter) {
         /* load geneIds into exprData object, load expr data and summarize (average) by meta field.
-         * subsplitName: optional second meta field to cross with metaName (null = no subsplit). */
+         * subsplitName: optional second meta field to cross with metaName (null = no subsplit).
+         * perturbFilter: optional {name, valueIdx} to restrict cells by perturbation value. */
 
         if (exprData===null) {
             exprData = {};
@@ -9544,13 +9686,37 @@ var cellbrowser = function() {
             metaPromises.push(promiseMeta(subsplitName, geneExprOnProgress));
         }
         var enumFieldIndices = [];
+        var perturbPromiseIdx = -1;
 
         for (var i = 0; i < allFields.length; i++) {
             var field = allFields[i];
             if (field.type !== "enum" || field.name === metaName || field.name === subsplitName)
                 continue;
+            var isPerturb = perturbFilter && field.name === perturbFilter.name;
+            if (field.valCounts && field.valCounts.length > 50) {
+                // high-cardinality field: skip for metaMatrix color bars, only load if needed for mask
+                if (isPerturb) {
+                    metaPromises.push(promiseMeta(field.name, geneExprOnProgress));
+                    perturbPromiseIdx = metaPromises.length - 1;
+                }
+                continue;
+            }
             metaPromises.push(promiseMeta(field.name, geneExprOnProgress));
             enumFieldIndices.push(metaPromises.length - 1);
+            if (isPerturb)
+                perturbPromiseIdx = metaPromises.length - 1;
+        }
+
+        // fallback: if perturbFilter field wasn't reached above (same as metaName/subsplitName)
+        if (perturbFilter && perturbPromiseIdx === -1) {
+            if (perturbFilter.name === metaName)
+                perturbPromiseIdx = 0;
+            else if (subsplitName && perturbFilter.name === subsplitName)
+                perturbPromiseIdx = 1;
+            else {
+                metaPromises.push(promiseMeta(perturbFilter.name, geneExprOnProgress));
+                perturbPromiseIdx = metaPromises.length - 1;
+            }
         }
 
         Promise.all(metaPromises).then( function (resArr) {
@@ -9601,7 +9767,19 @@ var cellbrowser = function() {
             else
                 exprData.metaMatrix = null;
 
-            exprDataLoadGenes(geneIds, exprData, onGenesDone);
+            // build cell mask for perturbation filtering
+            var cellMask = null;
+            if (perturbFilter && perturbPromiseIdx >= 0) {
+                var perturbMetaInfo = resArr[perturbPromiseIdx];
+                var perturbArr = perturbMetaInfo.arr;
+                var numCells = perturbArr.length;
+                cellMask = new Uint8Array(numCells);
+                for (var c = 0; c < numCells; c++) {
+                    cellMask[c] = (perturbArr[c] === perturbFilter.valueIdx) ? 1 : 0;
+                }
+            }
+
+            exprDataLoadGenes(geneIds, exprData, onGenesDone, cellMask);
         });
     }
 
@@ -9631,6 +9809,16 @@ var cellbrowser = function() {
         if (subsplitCombo && subsplitCombo.value && subsplitCombo.value !== "tpMetaVal_none") {
             var ssIdx = subsplitCombo.value.split("_")[1];
             subsplitName = db.conf.metaFields[ssIdx].name;
+        }
+
+        // read perturbation filter (null if "All cells" is selected)
+        var perturbFilter = null;
+        if (db.conf.perturbationField) {
+            var perturbCombo = document.getElementById("tpExprPerturbCombo");
+            if (perturbCombo && perturbCombo.value && perturbCombo.value !== "tpPerturb_none") {
+                var perturbValueIdx = parseInt(perturbCombo.value.split("_")[1]);
+                perturbFilter = {name: db.conf.perturbationField, valueIdx: perturbValueIdx};
+            }
         }
 
         function buildProgressBar(domId) {
@@ -9683,7 +9871,7 @@ var cellbrowser = function() {
             changeUrl(urlOpts);
         };
 
-        loadGroupedExprData(db.exprData, geneIds, metaName, subsplitName, onExprDataDone);
+        loadGroupedExprData(db.exprData, geneIds, metaName, subsplitName, onExprDataDone, perturbFilter);
 
         //Promise.all([promiseGeneSplitByMeta(geneId, geneExprOnProgress), promiseMeta(metaName, geneExprOnProgress)]).then( function(resArr) {
         //    //if(DEBUG) console.log("promises are all loaded", resArr);
@@ -9868,6 +10056,15 @@ var cellbrowser = function() {
 
         htmls.push("<div id='tpExprViewHeader'>");
 
+        // Row 0: perturbation filter (only shown for perturbation datasets)
+        if (db.conf.perturbationField) {
+            htmls.push("<div class='tpExprHeaderRow' id='tpExprPerturbRow'>");
+            htmls.push('<label for="tpExprPerturbCombo">Filter by perturbation</label>');
+            htmls.push('<select id="tpExprPerturbCombo" placeholder="All cells"></select>');
+            htmls.push('<span id="tpExprPerturbCount" style="font-size:12px;color:#888;margin-left:6px"></span>');
+            htmls.push("</div>"); // tpExprHeaderRow row0
+        }
+
         // Row 1: gene combo + add multiple genes
         htmls.push("<div class='tpExprHeaderRow'>");
         htmls.push('<label id="tpGeneExprLabel" for="tpGeneExprGeneCombo">Show expression of </label>');
@@ -9923,9 +10120,47 @@ var cellbrowser = function() {
 
         activateGeneCombo("tpGeneExprGeneCombo", onGeneExprGeneComboChange);
 
-        activateCombobox("tpGeneExprMetaCombo", 250);
-        activateCombobox("tpGeneExprSubsplitCombo", 220);
+        activateComboboxFixedWidth("tpGeneExprMetaCombo");
+        activateComboboxFixedWidth("tpGeneExprSubsplitCombo");
         syncSubsplitCombo();
+
+        if (db.conf.perturbationField) {
+            var perturbFieldInfo = db.findMetaInfo(db.conf.perturbationField);
+            var perturbOpts = [{value: "tpPerturb_none", text: "All cells"}];
+            var pvc = perturbFieldInfo.valCounts || [];
+            for (var pi = 0; pi < pvc.length; pi++)
+                perturbOpts.push({value: "tpPerturb_"+pi, text: pvc[pi][0]});
+
+            // measure longest option text before selectize init
+            var perturbProbe = document.createElement('span');
+            perturbProbe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden;font-size:14px;white-space:nowrap;padding:0 32px 0 8px';
+            document.body.appendChild(perturbProbe);
+            var perturbW = 120;
+            for (var pi2 = 0; pi2 < perturbOpts.length; pi2++) {
+                perturbProbe.textContent = perturbOpts[pi2].text;
+                if (perturbProbe.offsetWidth > perturbW) perturbW = perturbProbe.offsetWidth;
+            }
+            document.body.removeChild(perturbProbe);
+
+            $("#tpExprPerturbCombo").selectize({
+                options: perturbOpts,
+                items: ["tpPerturb_none"],
+                valueField: "value",
+                labelField: "text",
+                searchField: "text",
+                maxItems: 1,
+                closeAfterSelect: true,
+                onChange: function(val) { onExprPerturbFilterChange(); }
+            });
+
+            // lock selectize control width with !important so selection changes don't resize it
+            var perturbStyleEl = document.createElement('style');
+            perturbStyleEl.textContent = '#tpExprPerturbCombo + .selectize-control { width: ' + perturbW + 'px !important; }';
+            document.head.appendChild(perturbStyleEl);
+
+            // show total cell count initially ("All cells" selected)
+            updatePerturbCount(null, pvc, db.conf.sampleCount);
+        }
 
         $("#tpGeneExprMetaCombo").change( onGeneExprMetaComboChange );
         $("#tpGeneExprSubsplitCombo").change( onGeneExprSubsplitComboChange );
@@ -10013,7 +10248,7 @@ var cellbrowser = function() {
             htmls.push('<button id="tpOpenImgButton" class="gradientBackground ui-button ui-widget ui-corner-all" style="margin-top:3px; margin-left: 3px; height: 24px; border-radius:3px; padding-top:3px" title="Show supplemental hi-res images submitted with this dataset" data-placement="bottom">Supplemental Images</button>');
 
         //if (!db.conf.atacSearch)
-        htmls.push('<button id="tpOpenExprButton" class="gradientBackground ui-button ui-widget ui-corner-all" style="margin-top:3px; margin-left: 3px; height: 24px; border-radius:3px; padding-top:3px" title="Open Gene Expression Violin Plot Viewer" data-placement="bottom">Gene Expression Plots</button>');
+        htmls.push('<button id="tpOpenExprButton" class="gradientBackground ui-button ui-widget ui-corner-all" style="margin-top:3px; margin-left: 3px; height: 24px; border-radius:3px; padding-top:3px" title="Open Gene Expression Dot Plot Viewer" data-placement="bottom">Gene Expression Plots</button>');
 
         if (db.conf.markers && db.conf.markers.length > 0) {
             var labelMetaInfo = db.findMetaInfo(db.conf.labelField);
@@ -10057,7 +10292,7 @@ var cellbrowser = function() {
         var grandparentName = null;
         if (nameParts.length > 1) {
             //buildCollectionCombo(htmls, "tpCollectionCombo", 330, nextLeft, 0);
-            buildCollectionCombo(htmls, "tpCollectionCombo", 330, null, 3);
+            buildCollectionCombo(htmls, "tpCollectionCombo", 330, null, 1);
             nameParts.pop();
             parentName = nameParts.join("/");
             if (nameParts.length > 1)
@@ -10426,7 +10661,7 @@ var cellbrowser = function() {
 
         buildGeneCombo(htmls, "tpGeneCombo", 0, metaBarWidth-10);
 
-        htmls.push('<div id="splitJoinDiv" style="display:none"><input class="form-check-input" type="checkbox" id="splitJoinBox" name="splitJoin" value="splitJoin" /> <label for="splitJoinBox">Show on both sides</label></div>');
+        htmls.push('<div id="splitJoinDiv" style="display:none;padding-left:8px"><input class="form-check-input" type="checkbox" id="splitJoinBox" name="splitJoin" value="splitJoin" /> <label for="splitJoinBox">Show on both sides</label></div>');
 
         if (db.conf.atacSearch)
             buildPeakList(htmls);
@@ -12376,6 +12611,11 @@ function onClusterNameHover(clusterName, nameIdx, ev, isLegend, doScroll, intKey
         if (mainRenderer)
             mainRenderer.refreshSliderPos(true); // back to single mode: just above grey bar
         mainRenderer = null;
+
+        // restore single-panel count position
+        var mainCount = getById("tpCellCount");
+        if (mainCount) mainCount.classList.remove("split");
+
         $("#tpSplitMenuEntry").text("Split Screen");
         buildWatermark(renderer); // clears the watermark now that isSplit() is false
         renderer.drawDots();
@@ -12387,6 +12627,10 @@ function onClusterNameHover(clusterName, nameIdx, ev, isLegend, doScroll, intKey
         $("#splitJoinDiv").show();
         buildWatermark(renderer, true);
         renderer.onActiveChange = onActRendChange;
+
+        // raise the count above the dataset title in split mode
+        var mainCount = getById("tpCellCount");
+        if (mainCount) mainCount.classList.add("split");
 
         var currCoordIdx = $("#tpLayoutCombo").val();
         renderer.legend = gLegend;
